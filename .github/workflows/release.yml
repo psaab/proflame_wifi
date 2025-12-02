@@ -1,0 +1,29 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  release:
+    name: Prepare Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Update manifest version
+        run: |
+          version="${{ github.event.release.tag_name }}"
+          version="${version#v}"
+          sed -i "s/\"version\": \".*\"/\"version\": \"${version}\"/" custom_components/proflame_wifi/manifest.json
+
+      - name: Create release artifact
+        run: |
+          cd custom_components
+          zip -r ../proflame_wifi.zip proflame_wifi
+
+      - name: Upload release artifact
+        uses: softprops/action-gh-release@v1
+        with:
+          files: proflame_wifi.zip

@@ -1,0 +1,13 @@
+{
+  "domain": "proflame_wifi",
+  "name": "Proflame WiFi Fireplace",
+  "codeowners": ["@GITHUB_USERNAME"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/GITHUB_USERNAME/hass-proflame-wifi",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/GITHUB_USERNAME/hass-proflame-wifi/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

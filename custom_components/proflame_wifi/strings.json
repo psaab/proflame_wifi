@@ -1,0 +1,88 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Proflame WiFi Fireplace",
+        "description": "Enter the IP address of your Proflame WiFi dongle.",
+        "data": {
+          "host": "IP Address",
+          "port": "Port",
+          "name": "Fireplace Name"
+        }
+      },
+      "discovery": {
+        "title": "Discovered Devices",
+        "description": "Select a discovered Proflame WiFi device.",
+        "data": {
+          "device": "Device"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the device. Please check the IP address and ensure the device is powered on.",
+      "unknown": "An unexpected error occurred."
+    },
+    "abort": {
+      "already_configured": "This device is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Proflame WiFi Options",
+        "data": {
+          "scan_interval": "Update Interval (seconds)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "power": {
+        "name": "Power"
+      },
+      "pilot": {
+        "name": "Continuous Pilot"
+      },
+      "aux": {
+        "name": "Auxiliary Output"
+      },
+      "front_flame": {
+        "name": "Front Flame"
+      },
+      "thermostat_mode": {
+        "name": "Thermostat Mode"
+      }
+    },
+    "sensor": {
+      "room_temperature": {
+        "name": "Room Temperature"
+      },
+      "flame_level_display": {
+        "name": "Flame Level"
+      },
+      "fan_level_display": {
+        "name": "Fan Level"
+      },
+      "firmware_version": {
+        "name": "Firmware Version"
+      }
+    },
+    "binary_sensor": {
+      "connected": {
+        "name": "Connected"
+      },
+      "flame_active": {
+        "name": "Flame Active"
+      }
+    },
+    "number": {
+      "flame_level": {
+        "name": "Flame Level"
+      },
+      "thermostat_setpoint": {
+        "name": "Thermostat Temperature"
+      }
+    }
+  }
+}
