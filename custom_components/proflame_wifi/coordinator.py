@@ -135,10 +135,19 @@ class ProflameDataUpdateCoordinator(DataUpdateCoordinator[FireplaceState]):
             raise
 
     async def async_set_mode(self, mode: int) -> None:
-        """Set operating mode (5=Smart, 6=Manual, 7=Eco)."""
+        """Set operating mode (0=Off, 1=Standby, 5=Manual, 6=Smart, 7=Eco)."""
         try:
             await self.client.set_mode(mode)
             await self.async_request_refresh()
         except ProflameWiFiError as err:
             _LOGGER.error("Failed to set mode: %s", err)
+            raise
+
+    async def async_set_timer(self, minutes: int) -> None:
+        """Set auto-off timer in minutes (0 to disable, max 360 = 6 hours)."""
+        try:
+            await self.client.set_timer(minutes)
+            await self.async_request_refresh()
+        except ProflameWiFiError as err:
+            _LOGGER.error("Failed to set timer: %s", err)
             raise

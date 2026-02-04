@@ -33,6 +33,22 @@ class ProflameNumberEntityDescription(NumberEntityDescription):
     set_fn: Callable[[ProflameDataUpdateCoordinator, float], Coroutine[Any, Any, None]]
 
 
+def _get_timer_minutes(state: FireplaceState) -> float | None:
+    """Get timer value in minutes from state.
+
+    When timer is running (timer_status=1), use timer_count (remaining time).
+    When timer is stopped, use timer_set (configured value).
+    Timer values are in milliseconds.
+    """
+    if state.timer_status == 1 and state.timer_count > 0:
+        # Timer is running, show remaining time
+        return state.timer_count / 60000
+    elif state.timer_set > 0:
+        # Timer is set but not running
+        return state.timer_set / 60000
+    return 0
+
+
 NUMBER_DESCRIPTIONS: tuple[ProflameNumberEntityDescription, ...] = (
     ProflameNumberEntityDescription(
         key="flame_level",
@@ -57,6 +73,19 @@ NUMBER_DESCRIPTIONS: tuple[ProflameNumberEntityDescription, ...] = (
         mode=NumberMode.SLIDER,
         value_fn=lambda state: state.fan_level,
         set_fn=lambda coord, val: coord.async_set_fan_level(int(val)),
+    ),
+    ProflameNumberEntityDescription(
+        key="timer",
+        translation_key="timer",
+        name="Auto-Off Timer",
+        icon="mdi:timer",
+        native_min_value=0,
+        native_max_value=360,  # Max 6 hours
+        native_step=1,
+        native_unit_of_measurement="min",
+        mode=NumberMode.SLIDER,
+        value_fn=_get_timer_minutes,
+        set_fn=lambda coord, val: coord.async_set_timer(int(val)),
     ),
 )
 

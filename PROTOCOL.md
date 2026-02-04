@@ -8,8 +8,18 @@ This document contains the complete reverse-engineered protocol specification fo
 
 - **Protocol**: WebSocket over TCP
 - **Port**: 88
+- **WebSocket Path**: `/`
 - **No authentication required**
 - **Keep-alive**: Send `PROFLAMEPING` every ~5 seconds, expect `PROFLAMEPONG` response
+
+## Initial Connection Sequence
+
+After WebSocket handshake completes:
+1. Client sends: `PROFLAMECONNECTION`
+2. Device responds: `PROFLAMECONNECTIONOPEN`
+3. Device then pushes full status dump as JSON messages
+
+**Note**: The ping/pong messages are plain text, NOT standard WebSocket ping/pong frames.
 
 ## Critical Implementation Notes
 
@@ -112,11 +122,30 @@ Range: 60°F - 90°F (send as 600-900)
 {"control0":"split_control","value0":"1"}   // Front flame on
 ```
 
-### Timer
+### Timer (Auto-Off)
 ```json
-{"control0":"timer_set","value0":"60000"}   // 1 minute timer (milliseconds)
-{"control0":"timer_set","value0":"3600000"} // 1 hour timer
+{"control0":"timer_set","value0":"60000"}     // 1 minute (60,000 ms)
+{"control0":"timer_set","value0":"3600000"}   // 1 hour (3,600,000 ms)
+{"control0":"timer_set","value0":"21600000"}  // 6 hours max (21,600,000 ms)
+{"control0":"timer_status","value0":"1"}      // Start timer
+{"control0":"timer_status","value0":"0"}      // Stop timer
 ```
+
+**⚠️ CRITICAL**: Timer values are in MILLISECONDS, not seconds or minutes!
+
+**Timer Operation Sequence**:
+1. To start a timer:
+   - Send `timer_set` with duration in milliseconds
+   - Wait ~200ms for device to process
+   - Send `timer_status` = "1" to start countdown
+2. To stop a timer:
+   - Send `timer_status` = "0"
+3. When timer expires, device automatically sets `main_mode` to "0" (off)
+
+**Timer Quirks**:
+- `timer_count` reports remaining time only when timer is running
+- When timer is stopped, `timer_count` may equal `timer_set`
+- Device sends `timer_count` updates approximately every second when running
 
 ### Keep-Alive Ping
 ```
@@ -126,34 +155,44 @@ PROFLAMEPING
 
 ## Status Messages (Server → Client)
 
-The device pushes status updates automatically. Format:
+The device pushes status updates automatically. Two formats are used:
+
+### Indexed Format
 ```json
 {"status0":"<field>","value0":"<value>"}
 ```
 
-Or multi-field format:
+Or multi-field:
 ```json
 {"status0":"<field1>","value0":"<val1>","status1":"<field2>","value1":"<val2>"}
 ```
 
+### Direct Key-Value Format
+```json
+{"temperature_read":"700","timer_read":"3600000","rssi":"45"}
+```
+
 ### Status Fields
 
-| Field | Description | Example Values |
-|-------|-------------|----------------|
-| main_mode | Operating mode | "0", "1", "5", "6", "7" |
-| flame_control | Current flame level | "0" - "6" |
-| fan_control | Current fan level | "0" - "6" |
-| lamp_control | Current light level | "0" - "6" |
-| temperature_set | Thermostat setpoint (÷10 for °F) | "800" = 80°F |
-| thermo_control | Thermostat enabled | "0" or "1" |
-| pilot_control | Pilot status | "0" or "1" |
-| aux_control | Aux output status | "0" or "1" |
-| split_control | Front flame status | "0" or "1" |
-| burner_status | Burner state bitfield | "32706", "32729", "-4370" |
-| wifi_signal_str | WiFi signal strength | "53" (dBm, use as -53) |
-| timer_status | Timer active | "0" or "1" |
-| timer_set | Timer duration (ms) | "60000" |
-| timer_count | Timer remaining (ms) | "45000" |
+| Field | Alias | Description | Example Values |
+|-------|-------|-------------|----------------|
+| main_mode | - | Operating mode | "0", "1", "5", "6", "7" |
+| flame_control | - | Current flame level | "0" - "6" |
+| fan_control | - | Current fan level | "0" - "6" |
+| lamp_control | - | Current light level | "0" - "6" |
+| temperature_set | - | Thermostat setpoint (÷10 for °F) | "700" = 70°F |
+| room_temperature | temperature_read | Current room temp (÷10 for °F) | "720" = 72°F |
+| thermo_control | - | Thermostat enabled | "0" or "1" |
+| pilot_control | - | Pilot status | "0" or "1" |
+| aux_control | - | Aux output status | "0" or "1" |
+| split_control | - | Front flame status | "0" or "1" |
+| burner_status | - | Burner state bitfield | "32706", "-4370" |
+| wifi_signal_str | rssi | WiFi signal (use as negative dBm) | "53" → -53 dBm |
+| timer_status | - | Timer running | "0" or "1" |
+| timer_set | - | Timer duration (ms) | "3600000" = 1hr |
+| timer_count | timer_read | Timer remaining (ms) | "1800000" = 30min |
+| fw_revision | - | Firmware version | "1.0.5" |
+| dongle_name | - | Device name | "Fireplace" |
 
 ### Ping Response
 ```
@@ -173,11 +212,14 @@ The `burner_status` field is a bitfield. Key observations:
 
 ### Connection & Initial Status
 ```
-CLIENT: [WebSocket handshake]
-SERVER: [WebSocket accept]
+CLIENT: [WebSocket handshake - GET / HTTP/1.1 with Upgrade: websocket]
+SERVER: [WebSocket accept - HTTP/1.1 101 Switching Protocols]
+CLIENT: PROFLAMECONNECTION
+SERVER: PROFLAMECONNECTIONOPEN
 SERVER: {"status0":"timer_status","value0":"0","status1":"timer_set","value1":"60000","status2":"timer_count","value2":"0"}
 SERVER: {"status0":"main_mode","value0":"0"}
 SERVER: {"status0":"wifi_signal_str","value0":"53"}
+SERVER: {"status0":"room_temperature","value0":"720"}
 ```
 
 ### Turn On (Manual Mode)

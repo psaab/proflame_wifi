@@ -28,6 +28,31 @@ class ProflameSensorDescription(SensorEntityDescription):
     value_fn: Callable[[FireplaceState], float | str | None]
 
 
+def _format_timer_remaining(state: FireplaceState) -> str | None:
+    """Format timer remaining as human-readable string.
+
+    Timer values are in milliseconds.
+    Returns format like "1h30m", "45m", "Off".
+    """
+    if state.timer_status != 1:
+        return "Off"
+
+    ms = state.timer_count
+    if ms <= 0:
+        return "Off"
+
+    minutes = int(ms / 60000)
+    if minutes <= 0:
+        return "Off"
+    elif minutes >= 60:
+        hours = minutes // 60
+        mins = minutes % 60
+        if mins > 0:
+            return f"{hours}h{mins}m"
+        return f"{hours}h"
+    return f"{minutes}m"
+
+
 SENSOR_DESCRIPTIONS: tuple[ProflameSensorDescription, ...] = (
     ProflameSensorDescription(
         key="room_temperature",
@@ -81,6 +106,13 @@ SENSOR_DESCRIPTIONS: tuple[ProflameSensorDescription, ...] = (
         name="Firmware Version",
         icon="mdi:information-outline",
         value_fn=lambda state: state.firmware_version or "Unknown",
+    ),
+    ProflameSensorDescription(
+        key="timer_remaining",
+        translation_key="timer_remaining",
+        name="Timer Remaining",
+        icon="mdi:timer-outline",
+        value_fn=_format_timer_remaining,
     ),
 )
 

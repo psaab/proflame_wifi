@@ -21,9 +21,11 @@ _LOGGER = logging.getLogger(__name__)
 
 # Protocol constants
 DEFAULT_PORT = 88
-PING_INTERVAL = 30  # seconds
+PING_INTERVAL = 5  # seconds - spec recommends 5s for reliable keep-alive
 PING_MESSAGE = "PROFLAMEPING"
 PONG_MESSAGE = "PROFLAMEPONG"
+CONNECTION_ANNOUNCE = "PROFLAMECONNECTION"
+CONNECTION_OPEN = "PROFLAMECONNECTIONOPEN"
 
 
 @dataclass
@@ -50,7 +52,7 @@ class FireplaceState:
     firmware_version: str = ""
     serial_number: str = ""
     wifi_signal: int = 0
-    main_mode: int = 0  # 0=off, 2=set mode, 5=heating, 6=?
+    main_mode: int = 0  # 0=off, 1=standby, 5=manual, 6=smart, 7=eco
     
     # Raw status codes for debugging
     raw_burner_status: str = ""
@@ -266,11 +268,16 @@ class ProflameWiFiClient:
             
             self._connected = True
             self._state.connected = True
-            
+
             # Start background tasks
             self._receive_task = asyncio.create_task(self._receive_loop())
             self._ping_task = asyncio.create_task(self._ping_loop())
-            
+
+            # Send connection announcement - device expects this after WebSocket handshake
+            # Device will respond with PROFLAMECONNECTIONOPEN and then send full status dump
+            await self._send_raw(CONNECTION_ANNOUNCE)
+            _LOGGER.debug("Sent %s", CONNECTION_ANNOUNCE)
+
             _LOGGER.info("Connected to Proflame WiFi at %s:%d", self._host, self._port)
             return True
             
@@ -374,7 +381,11 @@ class ProflameWiFiClient:
         if payload == PONG_MESSAGE:
             _LOGGER.debug("Received PONG")
             return
-        
+
+        if payload == CONNECTION_OPEN:
+            _LOGGER.info("Received connection confirmation from device")
+            return
+
         try:
             data = json.loads(payload)
             self._update_state_from_message(data)
@@ -383,24 +394,58 @@ class ProflameWiFiClient:
             _LOGGER.warning("Non-JSON message: %s", payload)
 
     def _update_state_from_message(self, data: dict[str, Any]) -> None:
-        """Update state from a status message."""
-        # Handle multiple status fields (status0, status1, etc.)
+        """Update state from a status message.
+
+        The device sends two formats:
+        1. Indexed format: {"status0":"param","value0":"val","status1":"param2","value1":"val2",...}
+        2. Direct format: {"temperature_read":"700","timer_read":"3600000","rssi":"45",...}
+        """
+        # Handle indexed status fields (status0, status1, etc.)
         i = 0
         while True:
             status_key = f"status{i}"
             value_key = f"value{i}"
-            
+
             if status_key not in data:
                 break
-            
+
             status_type = data[status_key]
             value = data.get(value_key, "")
-            
+
             self._process_status(status_type, value)
             i += 1
 
+        # Handle direct key-value format (e.g., temperature_read, timer_read, rssi)
+        # These are aliases used in the direct format
+        direct_mappings = {
+            "temperature_read": "room_temperature",
+            "timer_read": "timer_count",
+            "rssi": "wifi_signal_str",
+            "fw_revision": "fw_revision",
+            "dongle_name": "dongle_name",
+        }
+
+        for direct_key, mapped_key in direct_mappings.items():
+            if direct_key in data:
+                self._process_status(mapped_key, str(data[direct_key]))
+
+        # Also handle direct keys that match status names
+        direct_status_keys = [
+            "main_mode", "flame_control", "fan_control", "lamp_control",
+            "pilot_control", "aux_control", "split_control", "thermo_control",
+            "temperature_set", "timer_set", "timer_status", "timer_count",
+            "room_temperature", "wifi_signal_str", "burner_status",
+        ]
+        for key in direct_status_keys:
+            if key in data:
+                self._process_status(key, str(data[key]))
+
     def _process_status(self, status_type: str, value: str) -> None:
-        """Process a single status update."""
+        """Process a single status update.
+
+        Temperature values from the device are encoded as Fahrenheit x 10.
+        Timer values are in milliseconds.
+        """
         try:
             if status_type == "fan_control":
                 self._state.fan_level = int(value)
@@ -431,8 +476,10 @@ class ProflameWiFiClient:
             elif status_type == "timer_status":
                 self._state.timer_status = int(value)
             elif status_type == "timer_set":
+                # Timer values are in milliseconds
                 self._state.timer_set = int(value)
             elif status_type == "timer_count":
+                # Timer countdown in milliseconds
                 self._state.timer_count = int(value)
             elif status_type == "thermo_control":
                 self._state.thermostat_enabled = value == "1"
@@ -440,12 +487,22 @@ class ProflameWiFiClient:
                 # thermo_set might be raw value
                 self._state.thermostat_setpoint = float(value)
             elif status_type == "temperature_set":
-                # temperature_set is multiplied by 10 (e.g., 800 = 80.0°F)
+                # temperature_set is Fahrenheit x 10 (e.g., 700 = 70.0°F)
                 self._state.thermostat_setpoint = float(value) / 10.0
+            elif status_type == "room_temperature":
+                # room_temperature is Fahrenheit x 10 (e.g., 700 = 70.0°F)
+                self._state.room_temperature = float(value) / 10.0
             elif status_type == "temperature":
+                # Legacy handling - might be raw Fahrenheit
                 self._state.room_temperature = float(value)
             elif status_type == "wifi_signal_str":
+                # WiFi signal is positive value, actual RSSI is negative
                 self._state.wifi_signal = int(value)
+            elif status_type == "fw_revision":
+                self._state.firmware_version = value
+            elif status_type == "dongle_name":
+                # Could store this if we had a field for it
+                _LOGGER.debug("Device name: %s", value)
             else:
                 _LOGGER.debug("Unknown status type: %s = %s", status_type, value)
         except (ValueError, TypeError) as e:
@@ -596,12 +653,34 @@ class ProflameWiFiClient:
             return True
 
     async def set_timer(self, minutes: int) -> bool:
-        """Set sleep timer in minutes."""
+        """Set auto-off timer in minutes.
+
+        Timer operation sequence (per Proflame protocol spec):
+        - To start: Send timer_set with ms value, wait 200ms, send timer_status=1
+        - To stop: Send timer_status=0
+
+        Timer values are in MILLISECONDS:
+        - 1 minute = 60,000 ms
+        - 60 minutes = 3,600,000 ms
+        - 360 minutes (6 hours max) = 21,600,000 ms
+        """
         async with self._lock:
-            # Timer might be in milliseconds based on "60000" value seen
-            ms = minutes * 60 * 1000
-            await self._send_command("timer_set", str(ms))
-            self._state.timer_set = ms
+            if minutes <= 0:
+                # Stop the timer
+                await self._send_command("timer_status", "0")
+                self._state.timer_status = 0
+            else:
+                # Timer is in milliseconds
+                ms = minutes * 60 * 1000
+                # Step 1: Set the timer value
+                await self._send_command("timer_set", str(ms))
+                self._state.timer_set = ms
+                self._state.timer_count = ms
+                # Step 2: Wait for device to process
+                await asyncio.sleep(0.2)
+                # Step 3: Start the timer
+                await self._send_command("timer_status", "1")
+                self._state.timer_status = 1
             return True
 
     async def set_led(
